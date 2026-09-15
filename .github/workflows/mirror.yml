@@ -1,0 +1,39 @@
+name: daily.cvd
+
+# Зеркало публичной базы сигнатур ClamAV.
+# Нужно потому, что CDN Talos отвечает 403 на адреса части регионов, а раннеры
+# GitHub качают базу свободно. Подлинность файла проверяет не этот workflow, а
+# тот, кто его забирает: внутри .cvd лежит подпись Talos, она сверяется sigtool.
+
+on:
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: mirror
+  cancel-in-progress: false
+
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Скачать базу
+        run: |
+          curl -sS --fail --retry 3 --retry-delay 30 --max-time 600 \
+            -A ClamAV/1.5.4 -o daily.cvd https://database.clamav.net/daily.cvd
+          head -c 11 daily.cvd | grep -q '^ClamAV-VDB:'
+          echo "Выпуск базы: $(head -c 512 daily.cvd | cut -d: -f2,3)"
+          ls -l daily.cvd
+
+      - name: Обновить релиз
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view daily --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 ||
+            gh release create daily --repo "$GITHUB_REPOSITORY" \
+              --title daily.cvd --notes 'Свежая база сигнатур ClamAV. Обновляется ночью.'
+          gh release upload daily daily.cvd --repo "$GITHUB_REPOSITORY" --clobber
